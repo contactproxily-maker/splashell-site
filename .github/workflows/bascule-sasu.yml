@@ -1,0 +1,44 @@
+# Bascule automatique des mentions légales vers AVYQA SASU le 01/01/2027 à 00 h 00 (heure de Paris = 23 h 00 UTC le 31/12).
+# La tâche démarre à 22 h 30 UTC (les tâches programmées de GitHub peuvent partir en retard), attend 23 h 00 UTC pile,
+# fusionne la branche bascule-sasu dans main puis demande la reconstruction de GitHub Pages.
+# Garde-fous : ne s'exécute que le 31/12/2026 (ou à la main), et refuse si la page contient encore « À COMPLÉTER ».
+name: Bascule SASU (mentions légales)
+on:
+  schedule:
+    - cron: '30 22 31 12 *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+jobs:
+  bascule:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Uniquement le 31/12/2026 (sauf lancement manuel)
+        if: github.event_name == 'schedule'
+        run: |
+          test "$(date -u +%Y-%m-%d)" = "2026-12-31" || { echo "Pas le bon jour, rien à faire."; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Vérifier la page préparée
+        run: |
+          git fetch origin bascule-sasu
+          if git show origin/bascule-sasu:mentions-legales.html | grep -q "À COMPLÉTER"; then
+            echo "La page contient encore des champs à compléter : bascule refusée."; exit 1; fi
+      - name: Attendre minuit, heure de Paris (23 h 00 UTC)
+        if: github.event_name == 'schedule'
+        run: |
+          cible=$(date -u -d "2026-12-31 23:00:00" +%s); maintenant=$(date -u +%s)
+          if [ "$maintenant" -lt "$cible" ]; then sleep $((cible - maintenant)); fi
+      - name: Fusionner bascule-sasu dans main
+        run: |
+          git config user.name "AVYQA (bascule automatique)"
+          git config user.email "contact@avyqa.fr"
+          git merge --no-edit origin/bascule-sasu -m "Bascule SASU : mentions légales au 01/01/2027"
+          git push origin HEAD:main
+      - name: Reconstruire GitHub Pages
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/pages/builds"
